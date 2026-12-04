@@ -134,3 +134,50 @@ module.exports.push(
   assert.equal(await page.locator('#score-entry-dialog').isVisible(),false);
  }]
 );
+
+module.exports.push(
+ ['a satisfied number chords neighboring safe cells',async(page,go)=>{
+  await go();
+  await page.locator('#sound-toggle').click();
+  const {cell,mines}=await seededBoard(page,311);
+  assert.ok(mines.has(58)&&!mines.has(57));
+  assert.match(await cell(49).getAttribute('class'),/number-1/);
+  assert.doesNotMatch(await cell(57).getAttribute('class'),/is-revealed/);
+  await cell(49).click();
+  assert.doesNotMatch(await cell(57).getAttribute('class'),/is-revealed/);
+  await cell(58).click({button:'right'});
+  await cell(49).click();
+  assert.match(await cell(57).getAttribute('class'),/is-revealed/);
+ }],
+ ['a legacy score, malformed date, and invalid score rows do not break the leaderboard',async(page,go)=>{
+  await page.addInitScript(()=>localStorage.setItem('field-notes-minesweeper-records',JSON.stringify({
+   beginner:16, intermediate:[null,{name:'Invalid time',time:-1},{name:'Valid',time:57,recordedAt:'invalid'},{name:'Fast',time:4,recordedAt:'2026-01-02T03:04:05Z'}]
+  })));
+  await go();
+  await page.locator('#open-scoreboard').click();
+  const dialog=page.locator('#scores-dialog'), table=page.locator('#score-table-body');
+  await dialog.waitFor();
+  assert.match(await table.innerText(),/PLAYER/);
+  await dialog.getByRole('button',{name:'Intermediate',exact:true}).click();
+  const rows=await table.innerText();
+  assert.match(rows,/Fast/);assert.match(rows,/Valid/);assert.doesNotMatch(rows,/Invalid time/);
+  assert.ok(rows.indexOf('Fast')<rows.indexOf('Valid'));
+  await dialog.dispatchEvent('click');await dialog.waitFor({state:'hidden'});
+ }],
+ ['invalid custom dimensions are rejected and Escape restores the previous board',async(page,go)=>{
+  await page.addInitScript(()=>localStorage.setItem('field-notes-minesweeper-records','{bad'));
+  await go();
+  await page.locator('#difficulty-select').selectOption('expert');
+  const count=await page.getByRole('gridcell').count();
+  await page.locator('#difficulty-select').selectOption('custom');
+  const dialog=page.locator('#custom-dialog'),form=dialog.locator('form');
+  await dialog.waitFor();
+  await dialog.locator('#custom-rows').fill('4');
+  await form.dispatchEvent('submit');
+  assert.match(await dialog.innerText(),/Use 5–30 rows/);
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  assert.equal(await page.locator('#difficulty-select').inputValue(),'expert');
+  assert.equal(await page.getByRole('gridcell').count(),count);
+ }]
+);
