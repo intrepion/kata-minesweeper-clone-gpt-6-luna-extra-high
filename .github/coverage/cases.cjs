@@ -52,3 +52,85 @@ module.exports=[
   assert.equal(await page.locator('#sound-toggle').getAttribute('aria-pressed'),'false');
  }]
 ];
+
+async function seededBoard(page,seed,first=40) {
+  const near=i=>Math.abs(i%9-first%9)<=1&&Math.abs(Math.floor(i/9)-Math.floor(first/9))<=1;
+  const candidates=Array.from({length:81},(_,i)=>i).filter(i=>!near(i));
+  let x=seed;
+  for(let i=candidates.length-1;i>0;i--){
+    x=(Math.imul(x,1664525)+1013904223)>>>0;
+    const j=Math.floor(x/4294967296*(i+1));
+    [candidates[i],candidates[j]]=[candidates[j],candidates[i]];
+  }
+  await page.evaluate(initial=>{
+    let x=initial;
+    Math.random=()=>((x=(Math.imul(x,1664525)+1013904223)>>>0)/4294967296);
+  },seed);
+  const cell=i=>page.locator('[data-index="'+i+'"]');
+  await cell(first).click();
+  return {cell,mines:new Set(candidates.slice(0,10))};
+}
+
+async function solve(page,{cell,mines}) {
+  for(let i=0;i<81;i++) {
+    if(!mines.has(i) && !(await cell(i).getAttribute('class')).includes('is-revealed')){
+      await cell(i).click();
+    }
+  }
+  assert.equal(await page.locator('.is-revealed').count(),71);
+}
+
+module.exports.push(
+ ['a won field records a name and restores the score on reload',async(page,go,save)=>{
+  await page.clock.install();
+  await go();
+  const board=await seededBoard(page,937);
+  await page.clock.runFor(1300);
+  assert.notEqual(await page.locator('#timer').innerText(),'0000');
+  await solve(page,board);
+  const entry=page.locator('#score-entry-dialog');await entry.waitFor();
+  await entry.locator('#score-player-name').fill('Coverage Cat');
+  await entry.getByRole('button',{name:/Save score/}).click();
+  await entry.waitFor({state:'hidden'});
+  await save();await page.reload();
+  await page.locator('#open-scoreboard').click();
+  assert.match(await page.locator('#score-table-body').innerText(),/Coverage Cat/);
+ }],
+ ['loss reveals mines and identifies an incorrect probability note',async(page,go)=>{
+  await go();
+  const {cell,mines}=await seededBoard(page,3181);
+  let wrong=-1;
+  for(let i=0;i<81;i++){
+   if(!mines.has(i) && !(await cell(i).getAttribute('class')).includes('is-revealed')){
+    wrong=i;break;
+   }
+  }
+  assert.notEqual(wrong,-1);
+  await cell(wrong).click({button:'right'});
+  await cell(wrong).click({button:'right'});
+  await cell([...mines][0]).click();
+  await page.locator('.is-exploded').waitFor();
+  assert.equal(await page.locator('.is-mine').count(),10);
+  assert.match(await cell(wrong).getAttribute('class'),/is-incorrect-mark/);
+  assert.match(await page.locator('#game-message').innerText(),/That one was live/);
+  assert.equal(await page.locator('#pause-button').isEnabled(),false);
+ }],
+ ['a canceled hint preserves eligibility and a used hint flags only mines',async(page,go)=>{
+  await go();
+  const {cell,mines}=await seededBoard(page,323);
+  const button=page.locator('#hint-button'), dialog=page.locator('#hint-confirm-dialog');
+  await button.click();
+  await dialog.waitFor();
+  await page.keyboard.press('Escape');
+  await dialog.waitFor({state:'hidden'});
+  assert.match(await page.locator('#game-message').innerText(),/Hint canceled/);
+  await button.click();await dialog.locator('#confirm-hint').click();
+  assert.match(await page.locator('#game-message').innerText(),/Hint used/);
+  assert.equal(await page.locator('.is-flagged').count(),1);
+  const flags=await page.locator('.is-flagged').evaluateAll(nodes=>nodes.map(node=>Number(node.dataset.index)));
+  assert.ok(flags.every(i=>mines.has(i)));
+  await solve(page,{cell,mines});
+  assert.match(await page.locator('#game-message').innerText(),/Hinted games/);
+  assert.equal(await page.locator('#score-entry-dialog').isVisible(),false);
+ }]
+);
