@@ -181,3 +181,66 @@ module.exports.push(
   assert.equal(await page.getByRole('gridcell').count(),count);
  }]
 );
+
+module.exports.push(
+ ['repeat hints flag another mine without re-opening the warning', async (page, go) => {
+  await go();
+  const { mines } = await seededBoard(page, 323);
+  const button = page.locator('#hint-button'), dialog = page.locator('#hint-confirm-dialog');
+  await button.click();
+  await dialog.waitFor();
+  await dialog.locator('#confirm-hint').click();
+  await dialog.waitFor({state:'hidden'});
+  const flagged = () => page.locator('.is-flagged').evaluateAll(nodes => nodes.map(node => Number(node.dataset.index)));
+  const first = await flagged();
+  assert.equal(first.length, 1);
+  await button.click();
+  assert.equal(await dialog.isVisible(), false);
+  const second = await flagged();
+  assert.equal(second.length, 2);
+  assert.ok(second.includes(first[0]) && second.every(i => mines.has(i)));
+ }],
+ ['play and keyboard restart work when audio and storage are unavailable', async (page, go) => {
+  await page.addInitScript(() => {
+   for (const name of ['AudioContext', 'webkitAudioContext']) {
+    Object.defineProperty(window, name, { value: undefined, configurable: true });
+   }
+   Object.defineProperty(window, 'localStorage', {
+    configurable:true,
+    get() { throw new DOMException('Storage is disabled', 'SecurityError'); },
+   });
+  });
+  await go(311);
+  const audio = page.getByRole('button', {name:'Audio is not available in this browser'});
+  assert.equal(await audio.isEnabled(), false);
+  await page.locator('[data-index="40"]').click();
+  assert.ok(await page.locator('.is-revealed').count());
+  await page.keyboard.press('Escape');
+  const pause = page.locator('#pause-dialog');
+  await pause.waitFor();
+  await page.keyboard.press('r');
+  assert.equal(await pause.isVisible(), true);
+  await page.keyboard.press('Escape');
+  await pause.waitFor({state:'hidden'});
+  await page.keyboard.press('r');
+  assert.equal(await page.locator('.is-revealed').count(), 0);
+ }],
+ ['a maximum-density custom field keeps the first square safe', async (page, go) => {
+  await go(311);
+  await page.locator('#difficulty-select').selectOption('custom');
+  const dialog = page.locator('#custom-dialog');
+  await dialog.waitFor();
+  await dialog.locator('#custom-mines').fill('999');
+  await dialog.locator('#custom-rows').fill('5');
+  await dialog.locator('#custom-cols').fill('5');
+  assert.equal(await dialog.locator('#custom-mines').inputValue(), '24');
+  await dialog.getByRole('button',{name:/Build the field/}).click();
+  await dialog.waitFor({state:'hidden'});
+  await page.locator('[data-index="12"]').click();
+  assert.equal(await page.locator('.is-exploded').count(), 0);
+  assert.equal(await page.locator('.is-revealed').count(), 1);
+  await page.locator('#score-entry-dialog').waitFor();
+  await page.locator('#skip-score-entry').click();
+  assert.match(await page.locator('#game-message').innerText(), /Score not added/);
+ }]
+);
