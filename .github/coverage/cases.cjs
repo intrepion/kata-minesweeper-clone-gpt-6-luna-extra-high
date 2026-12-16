@@ -244,3 +244,166 @@ module.exports.push(
   assert.match(await page.locator('#game-message').innerText(), /Score not added/);
  }]
 );
+
+module.exports.push(
+ ['overflagging shows a negative count and a fully marked field has no useful hint', async(page,go)=>{
+  await go();
+  const board=await seededBoard(page,319);
+  for(const index of board.mines) await board.cell(index).click({button:'right'});
+  const hint=page.locator('#hint-button');
+  assert.equal(await hint.isEnabled(),false);
+  assert.match(await hint.getAttribute('aria-label'),/No unflagged mine/);
+  const safe=(await page.locator('.cell').evaluateAll(nodes=>nodes.filter(node=>!node.classList.contains('is-revealed')&&!node.classList.contains('is-flagged')).map(node=>Number(node.dataset.index))))[0];
+  assert.ok(Number.isInteger(safe)&&!board.mines.has(safe));
+  await board.cell(safe).click({button:'right'});
+  assert.equal(await page.locator('#mine-counter').innerText(),'-01');
+ }],
+ ['the timer caps, and a slower win cannot displace a full leaderboard', async(page,go)=>{
+  await page.clock.install();
+  await page.addInitScript(()=>localStorage.setItem('field-notes-minesweeper-records',JSON.stringify({
+   beginner:[{name:'One',time:0},{name:'Two',time:1},{name:'Three',time:2}]
+  })));
+  await go();
+  const board=await seededBoard(page,455);
+  await page.clock.fastForward(10_000_000);
+  assert.equal(await page.locator('#timer').innerText(),'9999');
+  await solve(page,board);
+  assert.equal(await page.locator('#score-entry-dialog').isVisible(),false);
+  assert.match(await page.locator('#game-message').innerText(),/Nicely done/);
+  await page.locator('#open-scoreboard').click();
+  assert.match(await page.locator('#score-table-body').innerText(),/One[\s\S]*Two[\s\S]*Three/);
+ }],
+ ['an empty high-score name defaults to PLAYER and a stale submission is ignored',async(page,go)=>{
+  await go();
+  await solve(page,await seededBoard(page,774));
+  const dialog=page.locator('#score-entry-dialog');
+  await dialog.waitFor();
+  const form=page.locator('#score-entry-form');
+  await form.dispatchEvent('submit');
+  await dialog.waitFor({state:'hidden'});
+  await page.locator('#scores-dialog').waitFor();
+  assert.match(await page.locator('#score-table-body').innerText(),/PLAYER/);
+  const previous=await page.evaluate(()=>localStorage.getItem('field-notes-minesweeper-records'));
+  await form.dispatchEvent('submit');
+  assert.equal(await page.evaluate(()=>localStorage.getItem('field-notes-minesweeper-records')),previous);
+ }],
+ ['audio can be re-enabled before and during play, including a visibility change', async(page,go)=>{
+  await go(311);
+  const sound=page.locator('#sound-toggle');
+  await sound.click();
+  assert.equal(await sound.getAttribute('aria-pressed'),'false');
+  await sound.click();
+  assert.equal(await sound.getAttribute('aria-pressed'),'true');
+  await page.locator('[data-index="40"]').click();
+  await sound.click();
+  await sound.click();
+  assert.equal(await sound.getAttribute('aria-pressed'),'true');
+  await page.evaluate(()=>{
+   Object.defineProperty(document,'hidden',{value:true, configurable:true});
+   document.dispatchEvent(new Event('visibilitychange'));
+   Reflect.deleteProperty(document,'hidden');
+   document.dispatchEvent(new Event('visibilitychange'));
+  });
+  assert.ok(await page.locator('.is-revealed').count()>0);
+ }]
+);
+
+module.exports.push(
+ ['the custom field can close and submit without native dialog methods',async(page,go)=>{
+  await go(681);
+  const dialog=page.locator('#custom-dialog');
+  await dialog.evaluate(element=>{element.showModal=undefined;element.close=undefined;});
+  const difficulty=page.locator('#difficulty-select');
+  await difficulty.selectOption('custom');
+  assert.equal(await dialog.evaluate(element=>element.open),true);
+  await page.keyboard.press('Escape');
+  assert.equal(await dialog.evaluate(element=>element.open),false);
+  assert.equal(await difficulty.inputValue(),'beginner');
+  await difficulty.selectOption('custom');
+  await page.locator('#custom-rows').fill('5');
+  await page.locator('#custom-cols').fill('6');
+  await page.locator('#custom-mines').fill('8');
+  await dialog.getByRole('button',{name:/Build the field/}).click();
+  assert.equal(await dialog.evaluate(element=>element.open),false);
+  assert.equal(await page.getByRole('gridcell').count(),30);
+  await difficulty.dispatchEvent('change');
+  await page.keyboard.press('Escape');
+  assert.equal(await difficulty.inputValue(),'custom');
+ }],
+ ['Keep playing dismisses the hint without using it or changing the field',async(page,go)=>{
+  await go(319);
+  await seededBoard(page,319);
+  const hint=page.locator('#hint-button');
+  const flags=()=>page.locator('[role=gridcell][aria-pressed=true]').count();
+  const before=await flags();
+  await hint.click();
+  await page.locator('#cancel-hint').click();
+  assert.equal(await page.locator('#hint-confirm-dialog').evaluate(element=>element.open),false);
+  assert.equal(await flags(),before);
+  assert.equal(await hint.isEnabled(),true);
+  assert.match(await page.locator('body').innerText(),/still eligible for high scores/i);
+ }]
+);
+
+module.exports.push(
+ ['a dense field reports one mismatched number and respects certain marks',async(page,go)=>{
+  await go();
+  await page.locator('#difficulty-select').selectOption('custom');
+  await page.locator('#custom-rows').fill('5');
+  await page.locator('#custom-cols').fill('5');
+  await page.locator('#custom-mines').fill('17');
+  await page.getByRole('button',{name:/Build the field/}).click();
+  const square=i=>page.locator(`[data-index="${i}"]`);
+  const warning=page.locator('#flag-warning');
+  await page.evaluate(()=>{Math.random=()=>0.999;});
+  await square(12).click();
+  assert.equal(await page.locator('.is-revealed').count(),1);
+  assert.equal(await warning.innerText(),'Flag count mismatch');
+  assert.match(await warning.getAttribute('aria-label'),/^One revealed number/);
+  await square(12).click({button:'right'});
+  assert.equal(await square(12).getAttribute('aria-pressed'),'false');
+  await square(7).click({button:'right'});
+  await square(7).click();
+  assert.equal(await square(7).getAttribute('aria-pressed'),'true');
+  assert.equal(await page.locator('.is-revealed').count(),1);
+  for(const index of [6,8,11,13,16,17]) await square(index).click({button:'right'});
+  assert.equal(await warning.isHidden(),true);
+  await square(12).click();
+  assert.match(await square(18).getAttribute('class'),/is-revealed/);
+  await page.locator('#new-game').click();
+  assert.equal(await page.getByRole('gridcell').count(),25);
+  assert.equal(await page.locator('#difficulty-select').inputValue(),'custom');
+ }]
+);
+
+module.exports.push(
+ ['dialog backdrops and empty board space leave play and scores intact',async(page,go)=>{
+  await page.addInitScript(()=>localStorage.setItem('field-notes-minesweeper-records','[]'));
+  await go();
+  await page.keyboard.press('r');
+  await page.evaluate(()=>{
+   Object.defineProperty(document,'hidden',{configurable:true,value:true});
+   document.dispatchEvent(new Event('visibilitychange'));
+   Object.defineProperty(document,'hidden',{configurable:true,value:false});
+   document.dispatchEvent(new Event('visibilitychange'));
+  });
+  const board=page.getByRole('grid');
+  await board.dispatchEvent('click');
+  await board.dispatchEvent('contextmenu');
+  await board.dispatchEvent('keydown',{key:'Enter'});
+  assert.equal(await page.locator('.is-revealed').count(),0);
+  await page.locator('#difficulty-select').selectOption('custom');
+  const custom=page.locator('#custom-dialog');
+  await custom.dispatchEvent('click');
+  assert.equal(await custom.evaluate(element=>element.open),false);
+  assert.equal(await page.locator('#difficulty-select').inputValue(),'beginner');
+  await page.locator('#open-scoreboard').click();
+  const scores=page.locator('#scores-dialog');
+  await scores.locator('#custom-score-tab').dispatchEvent('click');
+  assert.equal(await scores.getByRole('button',{name:'Beginner',exact:true}).getAttribute('aria-pressed'),'true');
+  await scores.dispatchEvent('click');
+  assert.equal(await scores.evaluate(element=>element.open),false);
+  await page.locator('[data-index="40"]').click();
+  assert.match(await page.locator('[data-index="40"]').getAttribute('class'),/is-revealed/);
+ }]
+);
