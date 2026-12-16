@@ -239,8 +239,13 @@ module.exports.push(
   await page.locator('[data-index="12"]').click();
   assert.equal(await page.locator('.is-exploded').count(), 0);
   assert.equal(await page.locator('.is-revealed').count(), 1);
-  await page.locator('#score-entry-dialog').waitFor();
+  const entry=page.locator('#score-entry-dialog');
+  await entry.waitFor();
+  await entry.evaluate(element=>{
+    element.addEventListener('close',()=>element.dataset.testClosed='true',{once:true});
+  });
   await page.locator('#skip-score-entry').click();
+  await page.locator('#score-entry-dialog[data-test-closed="true"]').waitFor({state:'attached'});
   assert.match(await page.locator('#game-message').innerText(), /Score not added/);
  }]
 );
