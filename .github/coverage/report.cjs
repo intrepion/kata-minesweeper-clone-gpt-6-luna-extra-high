@@ -29,7 +29,7 @@ const server = http.createServer((req,res)=>{
 (async()=>{
  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
  const address='http://127.0.0.1:'+server.address().port;
- const browser=await chromium.launch({headless:true});
+ const browser=await chromium.launch({headless:true,chromiumSandbox:process.env.COVERAGE_LOCAL_SANDBOX==="1"});
  try{
   for(const [name,run] of cases){
    const page=await browser.newPage({viewport:{width:1280,height:800}});
@@ -58,5 +58,6 @@ const server = http.createServer((req,res)=>{
  const summary=total.getCoverageSummary().data, covered=total.fileCoverageFor(file);
  console.log('Uncovered lines: '+Object.entries(covered.getLineCoverage()).filter(([,v])=>!v).map(([line])=>line).join(','));
  console.log('Uncovered branches: '+Object.entries(covered.b).filter(([,v])=>v.includes(0)).map(([i])=>covered.branchMap[i].line).join(','));
+ if(process.env.COVERAGE_OUTPUT)fs.writeFileSync(process.env.COVERAGE_OUTPUT,JSON.stringify(total.toJSON()));
  console.log('TOTAL '+summary.lines.covered+'/'+summary.lines.total+' '+summary.branches.covered+'/'+summary.branches.total);
 })().catch(e=>{console.error(e);process.exitCode=1;}).finally(()=>server.close());
